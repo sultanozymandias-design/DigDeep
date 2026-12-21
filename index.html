@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Core Digger: Online Multiplayer</title>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: #0b0e14;
+      color: #f1f5f9;
+      display: flex;
+      height: 100vh;
+      overflow: hidden;
+    }
+    #game-container { flex: 1; position: relative; display: flex; flex-direction: column; }
+    canvas { display: block; width: 100%; height: 100%; }
+    #hud {
+      position: absolute; top: 16px; left: 16px; right: 16px;
+      display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none; gap: 12px;
+    }
+    .hud-box {
+      background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(255,255,255,0.12);
+      backdrop-filter: blur(8px); padding: 10px 14px; border-radius: 12px;
+    }
+    .depth-val { font-size: 22px; font-weight: 800; color: #38bdf8; }
+    .layer-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; }
+    .room-pill {
+      background: #f59e0b; color: #0f172a; padding: 8px 14px; border-radius: 999px;
+      font-weight: 800; font-size: 13px; letter-spacing: 0.08em;
+    }
+    #sidebar {
+      width: 390px; background: #111827; border-left: 1px solid #1f2937;
+      display: flex; flex-direction: column; padding: 18px; gap: 14px; overflow-y: auto;
+    }
+    h1 {
+      font-size: 20px; font-weight: 800;
+      background: linear-gradient(90deg, #fbbf24, #f97316);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .subtitle { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+    .card { background: #1f2937; border: 1px solid #374151; border-radius: 12px; padding: 14px; }
+    .prompt-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #fbbf24; font-weight: 700; margin-bottom: 6px; }
+    .prompt-text { font-size: 15px; font-weight: 600; line-height: 1.4; margin-bottom: 10px; }
+    .input-row { display: flex; gap: 8px; }
+    input[type="text"], select {
+      flex: 1; background: #0f172a; border: 1px solid #475569; color: #f8fafc;
+      padding: 9px 11px; border-radius: 8px; font-size: 13px; outline: none; width: 100%;
+    }
+    button {
+      background: linear-gradient(135deg, #f59e0b, #ea580c); color: white; border: none;
+      padding: 9px 14px; border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 13px;
+    }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-secondary { background: #334155; }
+    #status { font-size: 12px; margin-top: 8px; min-height: 16px; color: #cbd5e1; }
+    .player-row {
+      display: flex; align-items: center; justify-content: space-between;
+      background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 7px 10px; font-size: 12px; margin-bottom: 6px;
+    }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+    .log-list { display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; }
+    .log-item {
+      background: #0f172a; border: 1px solid #334155; border-radius: 8px;
+      padding: 7px 9px; font-size: 11px; display: flex; justify-content: space-between; align-items: center;
+    }
+    .badge { padding: 2px 6px; border-radius: 999px; font-size: 10px; font-weight: 800; text-transform: uppercase; }
+    .b-common { background: #475569; } .b-uncommon { background: #059669; } .b-rare { background: #2563eb; }
+    .b-epic { background: #7c3aed; } .b-legendary { background: #d97706; } .b-miss { background: #dc2626; }
+    .overlay {
+      position: absolute; inset: 0; background: rgba(11, 14, 20, 0.9);
+      display: flex; align-items: center; justify-content: center; z-index: 20; padding: 16px;
+    }
+    .modal {
+      background: #1f2937; border: 1px solid #475569; border-radius: 16px;
+      padding: 24px; text-align: center; width: 100%; max-width: 390px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .modal h2 { font-size: 22px; color: #fbbf24; }
+    .modal p { font-size: 13px; color: #cbd5e1; }
+    @media (max-width: 820px) {
+      body { flex-direction: column; height: auto; min-height: 100vh; overflow: auto; }
+      #game-container { height: 45vh; }
+      #sidebar { width: 100%; border-left: none; border-top: 1px solid #1f2937; }
+    }
+  </style>
+</head>
+<body>
+  <div id="game-container">
+    <canvas id="canvas"></canvas>
+    <div id="hud">
+      <div class="hud-box">
+        <div class="layer-label" id="layer-name">Topsoil</div>
+        <div class="depth-val"><span id="depth-display">0</span> m</div>
+      </div>
+      <div class="room-pill" id="room-pill">NOT IN ROOM</div>
+      <div class="hud-box" style="text-align:right;">
+        <div class="layer-label">Round</div>
+        <div class="depth-val" style="color:#fbbf24;" id="round-display">-</div>
+      </div>
+    </div>
+
+    <div class="overlay" id="join-overlay">
+      <div class="modal">
+        <h2>Core Digger Online</h2>
+        <p>Create a room or join a friend's 4-letter room code to race down through the Earth together!</p>
+        <input type="text" id="player-name" placeholder="Your nickname" maxlength="16" />
+        <div style="display:flex; gap:8px;">
+          <select id="max-rounds">
+            <option value="3">3 Rounds</option>
+            <option value="5" selected>5 Rounds</option>
+            <option value="8">8 Rounds</option>
+          </select>
+          <button onclick="createRoom()">Create Room</button>
+        </div>
+        <div style="color:#64748b; font-size:12px;">— OR —</div>
+        <div style="display:flex; gap:8px;">
+          <input type="text" id="room-code-input" placeholder="ROOM CODE" maxlength="4" style="text-transform:uppercase;" />
+          <button class="btn-secondary" onclick="joinRoom()">Join</button>
+        </div>
+        <div id="join-error" style="color:#f87171; font-size:12px; min-height:16px;"></div>
+      </div>
+    </div>
+
+    <div class="overlay" id="gameover-overlay" style="display:none;">
+      <div class="modal">
+        <h2 id="winner-title">Winner!</h2>
+        <p id="winner-sub"></p>
+        <div id="final-standings"></div>
+        <button id="rematch-btn" onclick="startGame()" style="display:none;">Play Again</button>
+        <div id="waiting-host-msg" style="font-size:12px; color:#94a3b8;">Waiting for host to start a rematch...</div>
+      </div>
+    </div>
+  </div>
+
+  <aside id="sidebar">
+    <div>
+      <h1>CORE DIGGER ONLINE</h1>
+      <div class="subtitle">Real-time multiplayer • Rarer answers dig deeper</div>
+    </div>
+
+    <div class="card">
+      <div class="prompt-label">Players</div>
+      <div id="scoreboard"></div>
+      <button id="start-btn" onclick="startGame()" style="width:100%; margin-top:6px; display:none;">Start Match</button>
+    </div>
+
+    <div class="card">
+      <div class="prompt-label">Current Trivia Prompt</div>
+      <div class="prompt-text" id="prompt-text">Waiting in lobby...</div>
+      <div class="input-row">
+        <input type="text" id="answer-input" placeholder="Type your rarest answer..." autocomplete="off" disabled />
+        <button id="dig-btn" onclick="submitAnswer()" disabled>DIG!</button>
+      </div>
+      <div id="status"></div>
+    </div>
+
+    <div class="card" style="flex:1;">
+      <div class="prompt-label">Dig Log</div>
+      <div class="log-list" id="log-list">
+        <div style="font-size:11px; color:#64748b;">No digs yet.</div>
+      </div>
+    </div>
+  </aside>
+
+  <script>
+    const socket = io();
+    let myId = null;
+    let roomState = null;
+    let displayDepths = {};
+    let cameraDepth = 0;
+    let particles = [];
+    let shake = 0;
+
+    const LAYERS = [
+      { max: 150, name: "Topsoil", color: "#5c4033", accent: "#7c5a46" },
+      { max: 400, name: "Clay", color: "#8c4a32", accent: "#a85d42" },
+      { max: 800, name: "Limestone", color: "#64748b", accent: "#94a3b8" },
+      { max: 1400, name: "Granite", color: "#334155", accent: "#475569" },
+      { max: 2200, name: "Mantle", color: "#7f1d1d", accent: "#b91c1c" },
+      { max: 3200, name: "Magma", color: "#9a3412", accent: "#f97316" },
+      { max: 4500, name: "Outer Core", color: "#b45309", accent: "#fbbf24" },
+      { max: Infinity, name: "Inner Core", color: "#fef08a", accent: "#ffffff" }
+    ];
+
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    function resize() { canvas.width = canvas.clientWidth; canvas.height = canvas.clientHeight; }
+    window.addEventListener("resize", resize);
+    resize();
+
+    function getLayer(d) { return LAYERS.find(l => d < l.max) || LAYERS[LAYERS.length - 1]; }
+
+    function createRoom() {
+      const name = document.getElementById("player-name").value.trim() || "Host";
+      const maxRounds = document.getElementById("max-rounds").value;
+      socket.emit("createRoom", { name, maxRounds });
+    }
+
+    function joinRoom() {
+      const name = document.getElementById("player-name").value.trim() || "Digger";
+      const code = document.getElementById("room-code-input").value.trim().toUpperCase();
+      socket.emit("joinRoom", { code, name });
+    }
+
+    function startGame() {
+      socket.emit("startGame");
+    }
+
+    function submitAnswer() {
+      const input = document.getElementById("answer-input");
+      const val = input.value.trim();
+      if (!val) return;
+      socket.emit("submitAnswer", { answer: val });
+      input.value = "";
+    }
+
+    document.getElementById("answer-input").addEventListener("keydown", e => {
+      if (e.key === "Enter") submitAnswer();
+    });
+
+    socket.on("joined", ({ code, playerId }) => {
+      myId = playerId;
+      document.getElementById("join-overlay").style.display = "none";
+      document.getElementById("room-pill").textContent = `ROOM: ${code}`;
+    });
+
+    socket.on("errorMsg", msg => {
+      document.getElementById("join-error").textContent = msg;
+      document.getElementById("status").textContent = msg;
+    });
+
+    socket.on("status", msg => {
+      document.getElementById("status").textContent = msg;
+    });
+
+    socket.on("digEffect", ({ playerId, meters, color }) => {
+      shake = Math.min(18, 4 + meters / 55);
+      if (!roomState) return;
+      const idx = roomState.players.findIndex(p => p.id === playerId);
+      if (idx === -1) return;
+      const laneW = canvas.width / roomState.players.length;
+      const cx = laneW * idx + laneW / 2;
+      for (let i = 0; i < 20; i++) {
+        particles.push({
+          x: cx + (Math.random() - 0.5) * 30,
+          y: canvas.height * 0.45,
+          vx: (Math.random() - 0.5) * 6,
+          vy: -Math.random() * 5 - 1.5,
+          r: Math.random() * 4 + 2,
+          color,
+          life: 1
+        });
+      }
+    });
+
+    socket.on("roomUpdate", state => {
+      roomState = state;
+      const isHost = state.hostId === myId;
+      document.getElementById("round-display").textContent = state.state === "lobby" ? "Lobby" : `${state.round} / ${state.maxRounds}`;
+      document.getElementById("prompt-text").textContent = state.state === "lobby" ? "Waiting for host to start..." : state.prompt;
+
+      document.getElementById("start-btn").style.display = (state.state === "lobby" && isHost) ? "block" : "none";
+
+      const me = state.players.find(p => p.id === myId);
+      const canType = state.state === "playing" && me && me.lives > 0 && !me.submitted;
+      document.getElementById("answer-input").disabled = !canType;
+      document.getElementById("dig-btn").disabled = !canType;
+
+      const sb = document.getElementById("scoreboard");
+      sb.innerHTML = "";
+      [...state.players].sort((a, b) => b.depth - a.depth).forEach(p => {
+        const row = document.createElement("div");
+        row.className = "player-row";
+        const bits = "💎".repeat(p.lives) + "✖️".repeat(Math.max(0, 3 - p.lives));
+        const mark = state.state === "playing" ? (p.submitted ? " ✅" : " ⏳") : "";
+        row.innerHTML = `<span><span class="dot" style="background:${p.color}"></span><strong>${p.name}</strong> ${bits}${mark}</span><span>${p.depth} m</span>`;
+        sb.appendChild(row);
+      });
+
+      const log = document.getElementById("log-list");
+      log.innerHTML = state.log.length ? "" : '<div style="font-size:11px; color:#64748b;">No digs yet.</div>';
+      state.log.forEach(item => {
+        const div = document.createElement("div");
+        div.className = "log-item";
+        div.innerHTML = `<span><strong>${item.player}:</strong> ${item.answer} (${item.dist})</span><span class="badge b-${item.rarity.toLowerCase()}">${item.rarity}</span>`;
+        log.appendChild(div);
+      });
+
+      if (state.state === "gameover") {
+        document.getElementById("gameover-overlay").style.display = "flex";
+        document.getElementById("winner-title").textContent = `${state.winner} Wins!`;
+        const st = document.getElementById("final-standings");
+        st.innerHTML = "";
+        [...state.players].sort((a, b) => b.depth - a.depth).forEach((p, i) => {
+          const row = document.createElement("div");
+          row.className = "player-row";
+          row.innerHTML = `<span>#${i+1} <span class="dot" style="background:${p.color}"></span><strong>${p.name}</strong></span><span>${p.depth} m</span>`;
+          st.appendChild(row);
+        });
+        document.getElementById("rematch-btn").style.display = isHost ? "block" : "none";
+        document.getElementById("waiting-host-msg").style.display = isHost ? "none" : "block";
+      } else {
+        document.getElementById("gameover-overlay").style.display = "none";
+      }
+    });
+
+    function loop() {
+      const w = canvas.width, h = canvas.height;
+      const players = roomState ? roomState.players : [];
+      const maxD = players.length ? Math.max(...players.map(p => p.depth)) : 0;
+      cameraDepth += (maxD - cameraDepth) * 0.08;
+      document.getElementById("depth-display").textContent = Math.round(maxD);
+      const layer = getLayer(cameraDepth);
+      document.getElementById("layer-name").textContent = layer.name;
+
+      ctx.save();
+      if (shake > 0.2) {
+        ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+        shake *= 0.88;
+      }
+
+      ctx.fillStyle = layer.color;
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = layer.accent;
+      ctx.globalAlpha = 0.24;
+      const offset = (cameraDepth * 2.5) % 60;
+      for (let y = -offset; y < h; y += 60) ctx.fillRect(0, y, w, 18);
+      ctx.globalAlpha = 1;
+
+      if (players.length > 0) {
+        const laneW = w / players.length;
+        players.forEach((p, idx) => {
+          displayDepths[p.id] = (displayDepths[p.id] ?? p.depth) + (p.depth - (displayDepths[p.id] ?? p.depth)) * 0.12;
+          const d = displayDepths[p.id];
+          const cx = laneW * idx + laneW / 2;
+          const drillY = Math.max(85, Math.min(h - 60, h * 0.45 + (d - cameraDepth) * 0.35));
+
+          ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+          ctx.fillRect(cx - 32, 0, 64, drillY + 10);
+
+          ctx.fillStyle = p.lives > 0 ? p.color : "#64748b";
+          ctx.fillRect(cx - 18, drillY - 38, 36, 34);
+          ctx.fillStyle = "#e0f2fe";
+          ctx.fillRect(cx - 10, drillY - 28, 20, 11);
+
+          ctx.fillStyle = "#e2e8f0";
+          ctx.beginPath();
+          ctx.moveTo(cx - 18, drillY - 4);
+          ctx.lineTo(cx + 18, drillY - 4);
+          ctx.lineTo(cx, drillY + 30);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = "#fff";
+          ctx.font = "bold 12px Segoe UI, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(p.name, cx, drillY - 46);
+          ctx.fillStyle = "#bae6fd";
+          ctx.fillText(`${Math.round(d)}m`, cx, drillY + 46);
+        });
+      }
+
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const pt = particles[i];
+        pt.x += pt.vx; pt.y += pt.vy; pt.vy += 0.25; pt.life -= 0.025;
+        ctx.globalAlpha = Math.max(0, pt.life);
+        ctx.fillStyle = pt.color;
+        ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2); ctx.fill();
+        if (pt.life <= 0) particles.splice(i, 1);
+      }
+      ctx.globalAlpha = 1;
+      ctx.restore();
+      requestAnimationFrame(loop);
+    }
+    loop();
+  </script>
+</body>
+</html>
